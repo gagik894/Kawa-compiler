@@ -15,7 +15,18 @@ exception Return of value
 
 let exec_prog (p: program): unit =
   let env = Hashtbl.create 16 in
-  List.iter (fun (x, _) -> Hashtbl.add env x Null) p.globals;
+    List.iter (fun (x, _) -> Hashtbl.add env x Null) p.globals;
+
+  let class_env = Hashtbl.create 16 in
+    List.iter
+      (fun class_def -> Hashtbl.add class_env class_def.class_name class_def)
+      p.classes;
+
+  let find_class name =
+    match Hashtbl.find_opt class_env name with
+    | Some class_def -> class_def
+    | None -> raise (Error ("unknown class: " ^ name))
+  in
 
   let rec eval_call f this args =
     failwith "eval_call not implemented"
@@ -29,9 +40,24 @@ let exec_prog (p: program): unit =
       | Unop (Not, operand) -> VBool (not (eval_bool operand))
       | Binop (op, left, right) -> eval_binop op left right
       | Get (Var name) ->
-          (match Hashtbl.find_opt env name with
+          (match Hashtbl.find_opt lenv name with
            | Some value -> value
-           | None -> raise (Error ("unknown variable: " ^ name)))
+           | None ->
+               match Hashtbl.find_opt env name with
+               | Some value -> value
+               | None -> raise (Error ("unknown variable: " ^ name)))
+      | Get (Field (receiver, name)) ->
+          let obj = eval_obj receiver in
+          (match Hashtbl.find_opt obj.fields name with
+           | Some value -> value
+           | None -> raise (Error ("unknown field: " ^ name)))
+      | New class_name ->
+          let class_def = find_class class_name in
+          let fields = Hashtbl.create 16 in
+          List.iter
+            (fun (name, _) -> Hashtbl.replace fields name Null)
+            class_def.attributes;
+          VObj { cls = class_name; fields }
       | _ -> failwith "case not implemented in eval"
 
     and eval_int expression =
@@ -47,7 +73,8 @@ let exec_prog (p: program): unit =
     and eval_obj expression =
       match eval expression with
       | VObj o -> o
-      | _ -> assert false
+      | Null -> raise (Error "field access on null")
+      | _ -> raise (Error "field access on non-object")
 
     and eval_binop op left right =
       let with_ints f =
@@ -88,14 +115,23 @@ let exec_prog (p: program): unit =
           if eval_bool condition then exec_block then_branch
           else exec_block else_branch
       | Set (Var name, rhs) ->
-          if Hashtbl.mem env name then
-            Hashtbl.replace env name (eval rhs)
+          let value = eval rhs in
+          if Hashtbl.mem lenv name then
+            Hashtbl.replace lenv name value
+          else if Hashtbl.mem env name then
+            Hashtbl.replace env name value
           else
             raise (Error ("unknown variable: " ^ name))
+      | Set (Field (receiver, name), rhs) ->
+          let obj = eval_obj receiver in
+          (match Hashtbl.find_opt obj.fields name with
+           | Some _ -> Hashtbl.replace obj.fields name (eval rhs)
+           | None -> raise (Error ("unknown field: " ^ name)))
       | While (condition, body) ->
           while eval_bool condition do
             exec_block body
           done
+      | Kawa.Return e -> raise (Return (eval e))
       | _ -> failwith "case not implemented in exec"
     and exec_block block =
       List.iter exec block

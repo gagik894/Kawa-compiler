@@ -22,6 +22,15 @@
       "else",     ELSE;
 
       "while",    WHILE;
+
+      "class",    CLASS;
+      "attribute",ATTRIBUTE;
+      "extends",  EXTENDS;
+      "method",   METHOD;
+      "new",      NEW;
+      "this",     THIS;
+
+      "return",   RETURN;
     ] ;
   fun s ->
     try  Hashtbl.find h s
@@ -66,6 +75,8 @@ rule token = parse
 
   (* punctuation *)
   | ";"  { SEMI }
+  | "."  { DOT }
+  | ","  { COMMA }
   | "("  { LPAR }
   | ")"  { RPAR }
   | "{"  { BEGIN }
