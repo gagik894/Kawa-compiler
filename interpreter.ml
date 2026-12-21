@@ -24,6 +24,12 @@ let exec_prog (p: program): unit =
     | Some class_def -> class_def
     | None -> raise (Error ("unknown class: " ^ name))
   in
+  let allocate_object (class_name : string) : obj =
+    let class_def = find_class class_name in
+    let fields = Hashtbl.create 8 in
+    List.iter (fun (name, _) -> Hashtbl.replace fields name Null) class_def.attributes;
+    { cls = class_name; fields }
+  in
 
   let rec eval_call (method_name : string) (receiver : obj) (args : value list) : value =
     let class_def = find_class receiver.cls in
@@ -66,10 +72,12 @@ let exec_prog (p: program): unit =
       | Get (Var name) ->
           Hashtbl.find (variable_env name) name
       | New class_name ->
-          let class_def = find_class class_name in
-          let fields = Hashtbl.create 8 in
-          List.iter (fun (name, _) -> Hashtbl.replace fields name Null) class_def.attributes;
-          VObj { cls = class_name; fields }
+          VObj (allocate_object class_name)
+      | NewCstr (class_name, args) ->
+          let receiver = allocate_object class_name in
+          let arg_values = List.map eval args in
+          ignore (eval_call "constructor" receiver arg_values);
+          VObj receiver
       | Get (Field (receiver, name)) ->
           let obj = eval_obj receiver in
           (match Hashtbl.find_opt obj.fields name with
@@ -83,7 +91,6 @@ let exec_prog (p: program): unit =
           let obj = eval_obj receiver in
           let arg_values = List.map eval args in
           eval_call name obj arg_values
-      | _ -> failwith "case not implemented in eval"
 
     and eval_int expression =
       match eval expression with

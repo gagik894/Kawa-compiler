@@ -120,6 +120,8 @@ expression:
 | FALSE { Bool(false) }
 | access=mem_access { Get access }
 | NEW class_name=IDENT { New class_name }
+| NEW class_name=IDENT LPAR args=separated_list(COMMA, expression) RPAR
+    { NewCstr (class_name, args) }
 | THIS { This }
 | receiver=expression DOT name=IDENT LPAR args=separated_list(COMMA, expression) RPAR
     { MethCall (receiver, name, args) }
