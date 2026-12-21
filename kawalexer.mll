@@ -24,12 +24,12 @@
       "while",    WHILE;
 
       "class",    CLASS;
-      "attribute",ATTRIBUTE;
+      "attribute",ATTR;
       "extends",  EXTENDS;
-      "method",   METHOD;
       "new",      NEW;
       "this",     THIS;
 
+      "method",   METHOD;
       "return",   RETURN;
     ] ;
   fun s ->

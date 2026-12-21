@@ -15,23 +15,47 @@ exception Return of value
 
 let exec_prog (p: program): unit =
   let env = Hashtbl.create 16 in
-    List.iter (fun (x, _) -> Hashtbl.add env x Null) p.globals;
+  List.iter (fun (x, _) -> Hashtbl.add env x Null) p.globals;
 
-  let class_env = Hashtbl.create 16 in
-    List.iter
-      (fun class_def -> Hashtbl.add class_env class_def.class_name class_def)
-      p.classes;
-
+  let classes = Hashtbl.create 16 in
+  List.iter (fun class_def -> Hashtbl.add classes class_def.class_name class_def) p.classes;
   let find_class name =
-    match Hashtbl.find_opt class_env name with
+    match Hashtbl.find_opt classes name with
     | Some class_def -> class_def
     | None -> raise (Error ("unknown class: " ^ name))
   in
 
-  let rec eval_call f this args =
-    failwith "eval_call not implemented"
+  let rec eval_call (method_name : string) (receiver : obj) (args : value list) : value =
+    let class_def = find_class receiver.cls in
+    let method_def =
+      match List.find_opt (fun m -> m.method_name = method_name) class_def.methods with
+      | Some m -> m
+      | None -> raise (Error ("unknown method: " ^ method_name))
+    in
 
-  and exec_seq instructions lenv =
+    if List.length method_def.params <> List.length args then
+      raise (Error ("wrong number of arguments for " ^ method_name));
+
+    let lenv = Hashtbl.create 8 in
+    Hashtbl.add lenv "this" (VObj receiver);
+    List.iter2
+      (fun (name, _) value -> Hashtbl.add lenv name value)
+      method_def.params args;
+    List.iter
+      (fun (name, _) -> Hashtbl.add lenv name Null)
+      method_def.locals;
+
+    try
+      exec_seq method_def.code lenv;
+      Null
+    with Return value -> value
+
+  and exec_seq (instructions : instr list) (lenv : (string, value) Hashtbl.t) : unit =
+    let variable_env name =
+      if Hashtbl.mem lenv name then lenv
+      else if Hashtbl.mem env name then env
+      else raise (Error ("unknown variable: " ^ name))
+    in
     let rec eval (expression : expr) : value =
       match expression with
       | Int n -> VInt n
@@ -40,24 +64,25 @@ let exec_prog (p: program): unit =
       | Unop (Not, operand) -> VBool (not (eval_bool operand))
       | Binop (op, left, right) -> eval_binop op left right
       | Get (Var name) ->
-          (match Hashtbl.find_opt lenv name with
-           | Some value -> value
-           | None ->
-               match Hashtbl.find_opt env name with
-               | Some value -> value
-               | None -> raise (Error ("unknown variable: " ^ name)))
+          Hashtbl.find (variable_env name) name
+      | New class_name ->
+          let class_def = find_class class_name in
+          let fields = Hashtbl.create 8 in
+          List.iter (fun (name, _) -> Hashtbl.replace fields name Null) class_def.attributes;
+          VObj { cls = class_name; fields }
       | Get (Field (receiver, name)) ->
           let obj = eval_obj receiver in
           (match Hashtbl.find_opt obj.fields name with
            | Some value -> value
            | None -> raise (Error ("unknown field: " ^ name)))
-      | New class_name ->
-          let class_def = find_class class_name in
-          let fields = Hashtbl.create 16 in
-          List.iter
-            (fun (name, _) -> Hashtbl.replace fields name Null)
-            class_def.attributes;
-          VObj { cls = class_name; fields }
+      | This ->
+          (match Hashtbl.find_opt lenv "this" with
+           | Some receiver -> receiver
+           | None -> raise (Error "this is only available inside a method"))
+      | MethCall (receiver, name, args) ->
+          let obj = eval_obj receiver in
+          let arg_values = List.map eval args in
+          eval_call name obj arg_values
       | _ -> failwith "case not implemented in eval"
 
     and eval_int expression =
@@ -73,8 +98,8 @@ let exec_prog (p: program): unit =
     and eval_obj expression =
       match eval expression with
       | VObj o -> o
-      | Null -> raise (Error "field access on null")
-      | _ -> raise (Error "field access on non-object")
+      | Null -> raise (Error "expected an object, got null")
+      | _ -> raise (Error "expected an object")
 
     and eval_binop op left right =
       let with_ints f =
@@ -115,24 +140,20 @@ let exec_prog (p: program): unit =
           if eval_bool condition then exec_block then_branch
           else exec_block else_branch
       | Set (Var name, rhs) ->
-          let value = eval rhs in
-          if Hashtbl.mem lenv name then
-            Hashtbl.replace lenv name value
-          else if Hashtbl.mem env name then
-            Hashtbl.replace env name value
-          else
-            raise (Error ("unknown variable: " ^ name))
+          let scope = variable_env name in
+          Hashtbl.replace scope name (eval rhs)
       | Set (Field (receiver, name), rhs) ->
           let obj = eval_obj receiver in
-          (match Hashtbl.find_opt obj.fields name with
-           | Some _ -> Hashtbl.replace obj.fields name (eval rhs)
-           | None -> raise (Error ("unknown field: " ^ name)))
+          if Hashtbl.mem obj.fields name then
+            Hashtbl.replace obj.fields name (eval rhs)
+          else
+            raise (Error ("unknown field: " ^ name))
       | While (condition, body) ->
           while eval_bool condition do
             exec_block body
           done
       | Kawa.Return e -> raise (Return (eval e))
-      | _ -> failwith "case not implemented in exec"
+      | Expr e -> ignore (eval e)
     and exec_block block =
       List.iter exec block
     in
@@ -140,4 +161,5 @@ let exec_prog (p: program): unit =
     exec_block instructions
   in
 
-  exec_seq p.main (Hashtbl.create 1)
+  try exec_seq p.main (Hashtbl.create 1) with
+  | Return _ -> raise (Error "return is only available inside a method")
