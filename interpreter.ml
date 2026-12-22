@@ -24,17 +24,32 @@ let exec_prog (p: program): unit =
     | Some class_def -> class_def
     | None -> raise (Error ("unknown class: " ^ name))
   in
+  let class_hierarchy (class_name : string) : class_def list =
+    let rec collect visited name =
+      if List.mem name visited then
+        raise (Error ("inheritance cycle involving " ^ name));
+      let class_def = find_class name in
+      match class_def.parent with
+      | None -> [class_def]
+      | Some parent -> class_def :: collect (name :: visited) parent
+    in
+    collect [] class_name
+  in
   let allocate_object (class_name : string) : obj =
-    let class_def = find_class class_name in
     let fields = Hashtbl.create 8 in
-    List.iter (fun (name, _) -> Hashtbl.replace fields name Null) class_def.attributes;
+    List.iter
+      (fun class_def ->
+        List.iter (fun (name, _) -> Hashtbl.replace fields name Null) class_def.attributes)
+      (List.rev (class_hierarchy class_name));
     { cls = class_name; fields }
   in
 
   let rec eval_call (method_name : string) (receiver : obj) (args : value list) : value =
-    let class_def = find_class receiver.cls in
+    let find_method class_def =
+      List.find_opt (fun m -> m.method_name = method_name) class_def.methods
+    in
     let method_def =
-      match List.find_opt (fun m -> m.method_name = method_name) class_def.methods with
+      match List.find_map find_method (class_hierarchy receiver.cls) with
       | Some m -> m
       | None -> raise (Error ("unknown method: " ^ method_name))
     in
